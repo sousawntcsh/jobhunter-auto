@@ -46,10 +46,13 @@ async function getAccessToken(): Promise<string> {
     throw new Error('Não foi possível autenticar na SyncPay.')
   }
 
-  cachedToken = data.access_token
-  tokenExpiresAt = Date.now() + (Number(data.expires_in || 3600) - 60) * 1000
+  const accessToken = String(data.access_token)
 
-  return cachedToken
+  cachedToken = accessToken
+  tokenExpiresAt =
+    Date.now() + (Number(data.expires_in || 3600) - 60) * 1000
+
+  return accessToken
 }
 
 export class SyncPayProvider implements PaymentProvider {
