@@ -1,11 +1,16 @@
-// Interface de pagamento. O resto do app só conhece ESTE arquivo;
-// trocar de gateway = escrever outra implementação e mudar getPaymentProvider().
 import type { PlanId } from '@/lib/plans'
 import { SyncPayProvider } from './syncpay'
 
+export interface CheckoutCustomer {
+  name: string
+  cpf: string
+  email: string
+  phone: string
+}
+
 export interface CheckoutResult {
-  checkoutUrl: string // para onde redirecionar o usuário
-  externalId: string // id da cobrança no gateway
+  pixCode: string
+  externalId: string
 }
 
 export interface WebhookEvent {
@@ -15,7 +20,6 @@ export interface WebhookEvent {
   externalId?: string
 }
 
-// rawBody (texto cru) é necessário para validar a assinatura HMAC; headers traz a assinatura.
 export interface WebhookPayload {
   rawBody: string
   headers: Headers
@@ -29,7 +33,12 @@ export class WebhookSignatureError extends Error {
 }
 
 export interface PaymentProvider {
-  createCheckout(userId: string, plan: PlanId): Promise<CheckoutResult>
+  createCheckout(
+    userId: string,
+    plan: PlanId,
+    customer: CheckoutCustomer
+  ): Promise<CheckoutResult>
+
   handleWebhook(payload: WebhookPayload): Promise<WebhookEvent>
 }
 
