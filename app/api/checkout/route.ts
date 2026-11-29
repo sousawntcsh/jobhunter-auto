@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
-import { createAdminClient } from '@/lib/supabase/server'
+import {
+  createClient,
+  createAdminClient,
+} from '@/lib/supabase/server'
 import { getPaymentProvider } from '@/lib/payments/provider'
 import { isPlanId, PLANS } from '@/lib/plans'
 
@@ -9,7 +11,10 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request) {
   try {
-    const { data: { user } } = await createClient().auth.getUser()
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
 
     if (!user) {
       return NextResponse.json(
@@ -20,7 +25,9 @@ export async function POST(request: Request) {
 
     const body = await request.json().catch(() => ({}))
 
-    if (!isPlanId(body.plan)) {
+    const selectedPlan = body.plan
+
+    if (!isPlanId(selectedPlan)) {
       return NextResponse.json(
         { error: 'Plano inválido.' },
         { status: 400 }
@@ -32,8 +39,14 @@ export async function POST(request: Request) {
     const phone = String(body.phone ?? '').replace(/\D/g, '')
     const email = user.email
 
-    if (!name || name.length < 3 || cpf.length !== 11 ||
-        !phone || ![10, 11].includes(phone.length) || !email) {
+    if (
+      !name ||
+      name.length < 3 ||
+      cpf.length !== 11 ||
+      !phone ||
+      ![10, 11].includes(phone.length) ||
+      !email
+    ) {
       return NextResponse.json(
         { error: 'Confira seu nome, CPF e telefone.' },
         { status: 400 }
@@ -42,16 +55,21 @@ export async function POST(request: Request) {
 
     const payment = await getPaymentProvider().createCheckout(
       user.id,
-      body.plan,
-      { name, cpf, phone, email }
+      selectedPlan,
+      {
+        name,
+        cpf,
+        phone,
+        email,
+      }
     )
 
     const { error } = await createAdminClient()
       .from('pix_payments')
       .insert({
         user_id: user.id,
-        plan_type: body.plan,
-        amount_cents: PLANS[body.plan].priceCents,
+        plan_type: selectedPlan,
+        amount_cents: PLANS[selectedPlan].priceCents,
         syncpay_identifier: payment.externalId,
         pix_code: payment.pixCode,
         status: 'pending',
@@ -59,7 +77,10 @@ export async function POST(request: Request) {
 
     if (error) {
       console.error('Erro ao salvar pagamento:', error)
-      throw new Error('A cobrança foi criada, mas não foi possível registrá-la. Entre em contato com o suporte.')
+
+      throw new Error(
+        'A cobrança foi criada, mas não foi possível registrá-la. Entre em contato com o suporte.'
+      )
     }
 
     return NextResponse.json({
@@ -71,9 +92,10 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       {
-        error: err instanceof Error
-          ? err.message
-          : 'Erro ao iniciar o pagamento.',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao iniciar o pagamento.',
       },
       { status: 500 }
     )
