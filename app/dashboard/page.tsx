@@ -1,5 +1,4 @@
-// Dashboard (Server Component): carrega perfil, currículo e últimas buscas no servidor
-// e entrega aos Client Components só o que eles precisam.
+
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
@@ -20,6 +19,7 @@ export default async function DashboardPage() {
     supabase.from('job_runs').select('id, n8n_job_id, status, keywords, created_at').eq('user_id', user.id)
       .order('created_at', { ascending: false }).limit(5),
   ])
+
   const active = profile?.subscription_active === true
 
   return (
@@ -50,6 +50,16 @@ export default async function DashboardPage() {
       <section className="panel">
         <h2 className="text-lg font-semibold">2. Busca de vagas</h2>
         <StartSearchButton enabled={active} hasResume={!!resume} />
+      </section>
+
+      <section className="panel">
+        <h2 className="text-lg font-semibold">3. Configurações da automação</h2>
+        <p className="mt-1 text-sm text-ink/70">
+          Configure seu Gmail, preferências de vagas e controle os envios.
+        </p>
+        <Link href="/api/jobhunter/painel" className="btn mt-4">
+          Configurar automação
+        </Link>
       </section>
 
       {runs && runs.length > 0 && (
