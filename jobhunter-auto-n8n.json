@@ -1,0 +1,806 @@
+{
+  "name": "JobHunter Auto – Busca e envio de candidaturas",
+  "nodes": [
+    {
+      "parameters": {
+        "height": 360,
+        "width": 760,
+        "content": "## JobHunter Auto – orquestração n8n\nO backend (Next.js/Supabase) já faz filtros, deduplicação, fila, reserva, cotas por plano, tentativas e envio pelo Gmail de cada usuário. Este workflow só chama as rotas internas, com o cabeçalho `x-internal-secret`.\n\n**Variáveis de ambiente do n8n (obrigatórias)**\n- `JH_APP_URL` = https://jobhunter-auto.vercel.app\n- `INTERNAL_API_SECRET` = o mesmo valor configurado na Vercel (mín. 24 caracteres)\n- `N8N_BLOCK_ENV_ACCESS_IN_NODE` = false (permite `$env` nos nós)\n\n**Opcionais:** `JH_TICK_LIMIT` (10), `JH_PER_USER` (3), `JH_SEND_DELAY_SECONDS` (5, máx. 60), `JH_ALERT_WEBHOOK_URL` (Slack/Discord).\n\n**Na Vercel:** `N8N_WAKE_URL` = https://SEU-N8N/webhook/jobhunter-wake\n\n**Depois de importar:** Settings → Error workflow → escolha este mesmo workflow; ative o workflow."
+      },
+      "id": "1a051bfe-5e54-4372-9c5f-59663d33b441",
+      "name": "LEIA-ME",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "90b33ad0-f7cc-4a2e-ad3d-ce4e523b5615",
+      "name": "Tick a cada minuto",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jobhunter-wake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b9a42ea6-b99e-4587-9852-422d4aaac710",
+      "name": "Webhook acordar",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        240
+      ],
+      "webhookId": "55030891-6998-4113-81c5-0a90c13dce64"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bf883e43-d91d-4076-8b39-4948ede2d74e",
+              "leftValue": "={{ !!$env.INTERNAL_API_SECRET && $json.headers['x-internal-secret'] === $env.INTERNAL_API_SECRET }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "12ea269f-4cde-4c94-9d2e-59b8dcc4971f",
+      "name": "Segredo confere?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, accepted: true }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "28251d2a-fb76-4b62-93f6-b65298a7fee5",
+      "name": "Responder 202",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'não autorizado' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a211b600-eb49-487c-b8a6-3584164b47e3",
+      "name": "Responder 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.JH_APP_URL || '').replace(/\\/+$/, '') }}/api/jobhunter/internal/tick",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-internal-secret",
+              "value": "={{ $env.INTERNAL_API_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ limit: Number($env.JH_TICK_LIMIT || 10), perUser: Number($env.JH_PER_USER || 3) }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "03b7e562-2088-40aa-91e6-3f2f55c48492",
+      "name": "Reservar candidaturas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json || {};\nif (r.ok !== true) {\n  throw new Error('Falha ao reservar candidaturas (/internal/tick): ' + JSON.stringify(r).slice(0, 400));\n}\nconst apps = Array.isArray(r.applications) ? r.applications : [];\nconsole.log(JSON.stringify({ evt: 'tick', reservadas: apps.length, em: new Date().toISOString() }));\nreturn apps\n  .filter(a => a && a.id)\n  .map(a => ({ json: { application_id: a.id, user_id: a.user_id } }));"
+      },
+      "id": "da8421c4-7238-4771-81a5-c44a5c29eb09",
+      "name": "Expandir candidaturas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "44f8bfe6-bd4b-496d-b5ed-77361100c1ae",
+      "name": "Loop envios",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1200,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.JH_APP_URL || '').replace(/\\/+$/, '') }}/api/jobhunter/internal/send",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-internal-secret",
+              "value": "={{ $env.INTERNAL_API_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ application_id: $json.application_id }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "dff323ca-2742-439e-8563-ec26681cacb1",
+      "name": "Enviar candidatura",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const res = $json || {};\nlet appId = '';\ntry { appId = $('Loop envios').item.json.application_id || ''; } catch (e) { appId = ''; }\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst http = res.statusCode ?? null;\nlet outcome = 'erro_http';\nlet alert = true;\nlet detail = '';\n\nif (res.error) {\n  outcome = 'erro_transporte';\n  detail = String(res.error.message || res.error).slice(0, 300);\n} else if (body.ok === true && body.status === 'sent') {\n  outcome = 'enviado'; alert = false;\n} else if (body.ok === true && body.skipped) {\n  outcome = 'ignorado'; alert = false; detail = String(body.reason || body.status || '');\n} else if (body.status === 'uncertain') {\n  outcome = 'incerto'; detail = String(body.error || '').slice(0, 300);\n} else if (body.status === 'sent_unrecorded') {\n  outcome = 'enviado_sem_registro'; detail = String(body.error || '').slice(0, 300);\n} else if (body.ok === false && body.status === 'failed') {\n  outcome = 'falha_definitiva'; alert = false; detail = String(body.error || '').slice(0, 300);\n} else if (body.ok === false && body.status === 'queued') {\n  outcome = 'falha_reagendada'; alert = false; detail = String(body.error || '').slice(0, 300);\n} else if (http === 401) {\n  outcome = 'nao_autorizado'; detail = 'x-internal-secret recusado pelo app';\n} else {\n  detail = String(body.error || ('HTTP ' + http)).slice(0, 300);\n}\n\nconst out = {\n  application_id: appId,\n  outcome,\n  http_status: http,\n  backend_status: body.status ?? null,\n  message_id: body.message_id ?? null,\n  detail,\n  alert,\n};\nconsole.log(JSON.stringify({ evt: 'envio', ...out }));\nreturn { json: out };"
+      },
+      "id": "fed26e4a-83f5-4747-9215-8ea2c4116508",
+      "name": "Classificar resultado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ Math.min(Math.max(Number($env.JH_SEND_DELAY_SECONDS || 5) || 0, 0), 60) }}",
+        "unit": "seconds"
+      },
+      "id": "f869f6f7-36d5-47f5-90c0-fe75f53e4750",
+      "name": "Pausa entre envios",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        200
+      ],
+      "webhookId": "cd88120d-8d3e-45d2-967a-51b8d70c711b"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const itens = $input.all().map(i => i.json);\nconst cont = {};\nfor (const i of itens) cont[i.outcome] = (cont[i.outcome] || 0) + 1;\nconsole.log(JSON.stringify({ evt: 'ciclo_envio', total: itens.length, ...cont }));\nconst problemas = itens.filter(i => i.alert);\nlet text = '';\nif (problemas.length) {\n  text = '⚠️ JobHunter – ' + problemas.length + ' envio(s) precisam de atenção (de ' + itens.length + '): ' +\n    problemas.slice(0, 5).map(p => p.application_id + ' → ' + p.outcome + (p.detail ? ' (' + p.detail + ')' : '')).join(' | ');\n}\nreturn [{ json: { alert: problemas.length > 0, text: text.slice(0, 1500), contagem: cont } }];"
+      },
+      "id": "493cb419-9a31-400c-8a3e-e13c17bb5b8c",
+      "name": "Resumo do ciclo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cron",
+              "expression": "15 6,18 * * *"
+            }
+          ]
+        }
+      },
+      "id": "c247d392-fac9-4025-a98a-99c779b7bc42",
+      "name": "Ingestão 2x ao dia",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.JH_APP_URL || '').replace(/\\/+$/, '') }}/api/jobhunter/internal/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-internal-secret",
+              "value": "={{ $env.INTERNAL_API_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 310000
+        }
+      },
+      "id": "13a5a738-b2a7-445f-a5f7-430d896887f4",
+      "name": "Ingerir vagas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        600
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 60000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json || {};\nconst falhas = (r.feedsComFalha || []).map(f => f.feed + ': ' + f.erro);\nconst avisos = r.avisosDeMapeamento || [];\nconst ok = r.ok === true && r.status === 'ok';\nconsole.log(JSON.stringify({\n  evt: 'ingestao', status: r.status, ok,\n  registrosNosFeeds: r.registrosNosFeeds, vagasComEmail: r.vagasComEmail,\n  gravadas: r.gravadas, naoGravadas: r.naoGravadas, enfileiradas: r.enfileiradas,\n  truncadoPorTempo: r.truncadoPorTempo, feedsComFalha: falhas, avisos, erroFila: r.erroFila, ms: r.ms,\n}));\nlet text = '';\nif (!ok) {\n  text = '⚠️ JobHunter – ingestão ' + (r.status || 'sem status') + ': ' + [\n    falhas.length ? 'feeds com falha: ' + falhas.join(' | ') : '',\n    avisos.length ? 'avisos de mapeamento: ' + avisos.join(' | ') : '',\n    r.erroFila ? 'erro na fila: ' + r.erroFila : '',\n    r.truncadoPorTempo ? 'truncada por tempo (' + r.naoGravadas + ' vagas não gravadas)' : '',\n    (r.falhasDeGravacao || []).length ? 'gravação: ' + r.falhasDeGravacao.join(' | ') : '',\n  ].filter(Boolean).join('; ');\n}\nreturn [{ json: { alert: !ok, text: text.slice(0, 1500) } }];"
+      },
+      "id": "2c03af3d-f432-4f4a-9487-d828dd4f1862",
+      "name": "Conferir ingestão",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        600
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "83a5a9d5-7cb8-431d-aff4-3555d1640a02",
+      "name": "Teste manual: dry-run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.JH_APP_URL || '').replace(/\\/+$/, '') }}/api/jobhunter/internal/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-internal-secret",
+              "value": "={{ $env.INTERNAL_API_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ dry: true }) }}",
+        "options": {
+          "timeout": 310000
+        }
+      },
+      "id": "9f341257-0f7c-487e-9cfc-e591986c56d7",
+      "name": "Dry-run ingestão (não grava)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "c066a9d1-c996-4054-b0e2-f2700320ac48",
+      "name": "Verificar a cada 10 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.JH_APP_URL || '').replace(/\\/+$/, '') }}/api/jobhunter/internal/verify",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-internal-secret",
+              "value": "={{ $env.INTERNAL_API_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "4101dbc2-ed4c-4d54-b10c-ba119bef9ce0",
+      "name": "Verificar envios incertos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        960
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json || {};\nconsole.log(JSON.stringify({\n  evt: 'verificacao', pendentes: r.pendentes, verificados: r.verificados,\n  confirmadosEnviados: r.confirmadosEnviados, naoEncontrados: r.naoEncontrados,\n  semPermissao: r.semPermissao, erros: r.erros,\n}));\nconst alert = r.ok === false || (r.erros || 0) > 0;\nconst text = alert\n  ? ('⚠️ JobHunter – verificação de envios incertos com ' + (r.erros || '?') + ' erro(s): ' + (r.detalhesErro || []).join(' | ')).slice(0, 1500)\n  : '';\nreturn [{ json: { alert, text } }];"
+      },
+      "id": "5b56edbc-150e-4a58-ad90-08f8632dbb87",
+      "name": "Conferir verificação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "267c8c2d-709b-4089-9439-4f36e64cd8cc",
+              "leftValue": "={{ $json.alert === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "26bfe9d9-202e-40a6-b5b7-23c80cc7c27a",
+      "name": "Alertar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const url = String($env.JH_ALERT_WEBHOOK_URL || '').trim();\nconst j = $input.first().json || {};\nif (!url) {\n  console.warn('JH_ALERT_WEBHOOK_URL vazio; alerta não enviado: ' + (j.text || ''));\n  return [];\n}\nreturn [{ json: { url, payload: { text: j.text, content: j.text } } }];"
+      },
+      "id": "e7c59e7d-ef14-429e-af95-59a40a37b6de",
+      "name": "Preparar alerta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "f7ebe458-bcf3-4441-8065-3d36e8003812",
+      "name": "Enviar alerta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        580
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "31f04750-9adc-4af0-a0b9-8aea8d7b204a",
+      "name": "Erro no workflow",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const e = $input.first().json || {};\nconst msg = (e.execution && e.execution.error && e.execution.error.message) || 'erro desconhecido';\nconst no = (e.execution && e.execution.lastNodeExecuted) || '?';\nconsole.error(JSON.stringify({ evt: 'erro_workflow', workflow: e.workflow && e.workflow.name, no, msg: String(msg).slice(0, 500), execucao: e.execution && e.execution.url }));\nreturn [{ json: { alert: true, text: ('🚨 JobHunter n8n – falha no nó \"' + no + '\": ' + msg + (e.execution && e.execution.url ? ' | ' + e.execution.url : '')).slice(0, 1500) } }];"
+      },
+      "id": "2e05e971-ffdc-4156-964d-72dcf5cfe6c7",
+      "name": "Formatar erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        960
+      ]
+    }
+  ],
+  "connections": {
+    "Tick a cada minuto": {
+      "main": [
+        [
+          {
+            "node": "Reservar candidaturas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook acordar": {
+      "main": [
+        [
+          {
+            "node": "Segredo confere?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Segredo confere?": {
+      "main": [
+        [
+          {
+            "node": "Responder 202",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder 202": {
+      "main": [
+        [
+          {
+            "node": "Reservar candidaturas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservar candidaturas": {
+      "main": [
+        [
+          {
+            "node": "Expandir candidaturas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expandir candidaturas": {
+      "main": [
+        [
+          {
+            "node": "Loop envios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop envios": {
+      "main": [
+        [
+          {
+            "node": "Resumo do ciclo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar candidatura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar candidatura": {
+      "main": [
+        [
+          {
+            "node": "Classificar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classificar resultado": {
+      "main": [
+        [
+          {
+            "node": "Pausa entre envios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pausa entre envios": {
+      "main": [
+        [
+          {
+            "node": "Loop envios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumo do ciclo": {
+      "main": [
+        [
+          {
+            "node": "Alertar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ingestão 2x ao dia": {
+      "main": [
+        [
+          {
+            "node": "Ingerir vagas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ingerir vagas": {
+      "main": [
+        [
+          {
+            "node": "Conferir ingestão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conferir ingestão": {
+      "main": [
+        [
+          {
+            "node": "Alertar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teste manual: dry-run": {
+      "main": [
+        [
+          {
+            "node": "Dry-run ingestão (não grava)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verificar a cada 10 min": {
+      "main": [
+        [
+          {
+            "node": "Verificar envios incertos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verificar envios incertos": {
+      "main": [
+        [
+          {
+            "node": "Conferir verificação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conferir verificação": {
+      "main": [
+        [
+          {
+            "node": "Alertar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Erro no workflow": {
+      "main": [
+        [
+          {
+            "node": "Formatar erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar erro": {
+      "main": [
+        [
+          {
+            "node": "Alertar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alertar?": {
+      "main": [
+        [
+          {
+            "node": "Preparar alerta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar alerta": {
+      "main": [
+        [
+          {
+            "node": "Enviar alerta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 900
+  }
+}
